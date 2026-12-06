@@ -103,7 +103,7 @@ class GeminiService:
         last_error = None
         compressed_bytes = self._compress_image(image_path)
         
-        models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.8-flash']
+        models = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash']
         keys_str = os.environ.get("GEMINI_API_KEY", "")
         num_keys = len([k for k in keys_str.split(",") if k.strip()])
         max_attempts = min(max(4, num_keys * len(models)), 8)
