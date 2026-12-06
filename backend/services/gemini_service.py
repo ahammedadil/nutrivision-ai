@@ -105,8 +105,12 @@ class GeminiService:
         import time
         last_error = None
         
-        # Try up to 5 times to handle key rotation and 503s
-        for attempt in range(5):
+        keys_str = os.environ.get("GEMINI_API_KEY", "")
+        num_keys = len([k for k in keys_str.split(",") if k.strip()])
+        max_attempts = max(5, num_keys)
+
+        # Try up to max_attempts times to handle key rotation and 503s
+        for attempt in range(max_attempts):
             try:
                 client, keys = self._get_client()
                 response = client.models.generate_content(
@@ -131,21 +135,21 @@ class GeminiService:
                 error_str = str(e)
                 last_error = e
                 
-                # If we get a 429 Rate Limit (Quota Exhausted), rotate to the next API key!
-                if '429' in error_str and attempt < 4:
-                    print(f"Key {CURRENT_KEY_INDEX + 1} exhausted. Rotating to next key...")
-                    CURRENT_KEY_INDEX = (CURRENT_KEY_INDEX + 1) % len(keys)
+                # Rotate to the next API key on rate limits (429) or bad/unauthorized keys
+                if any(code in error_str for code in ('429', '400', '401', '403', 'API_KEY_INVALID', 'PERMISSION_DENIED')) and attempt < max_attempts - 1:
+                    print(f"Key {CURRENT_KEY_INDEX + 1} failed ({error_str[:80]}). Rotating to next key...")
+                    CURRENT_KEY_INDEX = (CURRENT_KEY_INDEX + 1) % max(1, num_keys)
                     time.sleep(1)
                     continue
                     
                 # If Google is overloaded, just wait and try again
-                elif '503' in error_str and attempt < 4:
+                elif '503' in error_str and attempt < max_attempts - 1:
                     time.sleep(5)
                     continue
                     
                 print(f"Gemini attempt {attempt+1} failed:", e)
                 
-        # If we reach here, Gemini completely failed all 5 retries. Trigger OpenAI Fallback!
+        # If we reach here, Gemini completely failed all retries. Trigger OpenAI Fallback!
         print("All Gemini retries failed. Triggering OpenAI Fallback...")
         return self._fallback_openai(image_path, prompt)
 
