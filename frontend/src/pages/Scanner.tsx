@@ -24,6 +24,51 @@ export default function Scanner() {
     "Calculating nutrition",
   ];
 
+  const compressImage = (file: File): Promise<Blob> => {
+    return new Promise((resolve) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        const maxDim = 800;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob(
+          (blob) => resolve(blob || file),
+          'image/jpeg',
+          0.75
+        );
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve(file);
+      };
+      img.src = url;
+    });
+  };
+
+  useEffect(() => {
+    // Wake up Render Free Tier as soon as the scanner opens
+    axios.get(`${BACKEND_URL}/`, { timeout: 90000 }).catch(() => {});
+  }, []);
+
   useEffect(() => {
     if (isProcessing) {
       const interval = setInterval(() => {
@@ -42,8 +87,9 @@ export default function Scanner() {
     setIsProcessing(true);
     setErrorUI(null);
 
+    const compressedBlob = await compressImage(file);
     const formData = new FormData();
-    formData.append('image', file);
+    formData.append('image', compressedBlob, 'meal.jpg');
 
     try {
       const response = await axios.post(`${BACKEND_URL}/predict`, formData, {

@@ -43,19 +43,16 @@ class GeminiService:
             raise ValueError("GEMINI_API_KEY environment variable is not set!")
         
         CURRENT_KEY_INDEX = CURRENT_KEY_INDEX % len(keys)
-        return genai.Client(api_key=keys[CURRENT_KEY_INDEX]), keys
+        return genai.Client(api_key=keys[CURRENT_KEY_INDEX], http_options=types.HttpOptions(timeout=20000)), keys
 
-    def _fallback_openai(self, image_path, prompt):
+    def _fallback_openai(self, compressed_bytes, prompt, last_gemini_error=None):
         openai_key = os.environ.get("OPENAI_API_KEY")
         if not openai_key:
-            raise Exception("Gemini failed and no OPENAI_API_KEY provided for fallback.")
+            raise Exception(f"Gemini failed: {last_gemini_error}")
             
         print("Initiating OpenAI Fallback...")
         import openai
-        client = openai.OpenAI(api_key=openai_key)
-        
-        # Base64 encode the compressed image
-        compressed_bytes = self._compress_image(image_path)
+        client = openai.OpenAI(api_key=openai_key, timeout=15.0)
         base64_image = base64.b64encode(compressed_bytes).decode('utf-8')
         
         try:
@@ -84,7 +81,7 @@ class GeminiService:
             return parsed_json.get("foods", [])
         except Exception as e:
             print("OpenAI Fallback failed:", e)
-            raise Exception(f"Both Gemini and OpenAI Fallback failed: {str(e)}")
+            raise Exception(f"Gemini failed ({last_gemini_error}); OpenAI Fallback failed ({str(e)})")
 
     def analyze_image(self, image_path):
         global CURRENT_KEY_INDEX
@@ -104,10 +101,11 @@ class GeminiService:
         
         import time
         last_error = None
+        compressed_bytes = self._compress_image(image_path)
         
         keys_str = os.environ.get("GEMINI_API_KEY", "")
         num_keys = len([k for k in keys_str.split(",") if k.strip()])
-        max_attempts = max(5, num_keys)
+        max_attempts = min(max(3, num_keys), 6)
 
         # Try up to max_attempts times to handle key rotation and 503s
         for attempt in range(max_attempts):
@@ -118,7 +116,7 @@ class GeminiService:
                     contents=[
                         prompt,
                         types.Part.from_bytes(
-                            data=self._compress_image(image_path),
+                            data=compressed_bytes,
                             mime_type='image/jpeg',
                         )
                     ],
@@ -139,17 +137,17 @@ class GeminiService:
                 if any(code in error_str for code in ('429', '400', '401', '403', 'API_KEY_INVALID', 'PERMISSION_DENIED')) and attempt < max_attempts - 1:
                     print(f"Key {CURRENT_KEY_INDEX + 1} failed ({error_str[:80]}). Rotating to next key...")
                     CURRENT_KEY_INDEX = (CURRENT_KEY_INDEX + 1) % max(1, num_keys)
-                    time.sleep(1)
+                    time.sleep(0.2)
                     continue
                     
-                # If Google is overloaded, just wait and try again
+                # If Google is overloaded, brief pause and try again
                 elif '503' in error_str and attempt < max_attempts - 1:
-                    time.sleep(5)
+                    time.sleep(1.5)
                     continue
                     
                 print(f"Gemini attempt {attempt+1} failed:", e)
                 
         # If we reach here, Gemini completely failed all retries. Trigger OpenAI Fallback!
         print("All Gemini retries failed. Triggering OpenAI Fallback...")
-        return self._fallback_openai(image_path, prompt)
+        return self._fallback_openai(compressed_bytes, prompt, last_error)
 
