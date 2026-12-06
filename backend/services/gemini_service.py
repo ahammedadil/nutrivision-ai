@@ -103,16 +103,18 @@ class GeminiService:
         last_error = None
         compressed_bytes = self._compress_image(image_path)
         
+        models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.8-flash']
         keys_str = os.environ.get("GEMINI_API_KEY", "")
         num_keys = len([k for k in keys_str.split(",") if k.strip()])
-        max_attempts = min(max(3, num_keys), 6)
+        max_attempts = min(max(4, num_keys * len(models)), 8)
 
-        # Try up to max_attempts times to handle key rotation and 503s
+        # Try across models and keys to handle per-model/per-project quotas and 503s
         for attempt in range(max_attempts):
+            model_name = models[attempt % len(models)]
             try:
                 client, keys = self._get_client()
                 response = client.models.generate_content(
-                    model='gemini-3.8-flash',
+                    model=model_name,
                     contents=[
                         prompt,
                         types.Part.from_bytes(
@@ -133,10 +135,11 @@ class GeminiService:
                 error_str = str(e)
                 last_error = e
                 
-                # Rotate to the next API key on rate limits (429) or bad/unauthorized keys
-                if any(code in error_str for code in ('429', '400', '401', '403', 'API_KEY_INVALID', 'PERMISSION_DENIED')) and attempt < max_attempts - 1:
-                    print(f"Key {CURRENT_KEY_INDEX + 1} failed ({error_str[:80]}). Rotating to next key...")
-                    CURRENT_KEY_INDEX = (CURRENT_KEY_INDEX + 1) % max(1, num_keys)
+                # Rotate to the next API key & model on rate limits (429), auth errors, or missing model (404)
+                if any(code in error_str for code in ('429', '400', '401', '403', '404', 'API_KEY_INVALID', 'PERMISSION_DENIED')) and attempt < max_attempts - 1:
+                    print(f"Attempt {attempt+1} ({model_name}, key {CURRENT_KEY_INDEX + 1}) failed ({error_str[:80]}). Rotating...")
+                    if '404' not in error_str:
+                        CURRENT_KEY_INDEX = (CURRENT_KEY_INDEX + 1) % max(1, num_keys)
                     time.sleep(0.2)
                     continue
                     
