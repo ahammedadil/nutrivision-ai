@@ -3,13 +3,15 @@ import { useNavigate } from 'react-router-dom';
 import { Camera, Image as ImageIcon } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useStore } from '../store/useStore';
+import OnboardingPrompt from '../components/OnboardingPrompt';
 import axios from 'axios';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'https://nutrivision-ai-us.onrender.com';
 
 export default function Scanner() {
   const navigate = useNavigate();
-  const { setLastScannedFoods } = useStore();
+  const { activeUserId, profiles, setLastScannedFoods, setLastScannedImage } = useStore();
+  const isOnboarded = Boolean(activeUserId && profiles[activeUserId]?.onboarded);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
@@ -24,7 +26,7 @@ export default function Scanner() {
     "Calculating nutrition",
   ];
 
-  const compressImage = (file: File): Promise<Blob> => {
+  const compressImage = (file: File): Promise<{ blob: Blob; thumbDataUrl: string | null }> => {
     return new Promise((resolve) => {
       const img = new Image();
       const url = URL.createObjectURL(file);
@@ -46,19 +48,33 @@ export default function Scanner() {
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(file);
+          resolve({ blob: file, thumbDataUrl: null });
           return;
         }
         ctx.drawImage(img, 0, 0, width, height);
+
+        // Create small 240px thumbnail for local meal diary display
+        const thumbMax = 240;
+        const scale = Math.min(1, thumbMax / Math.max(width, height));
+        const thumbCanvas = document.createElement('canvas');
+        thumbCanvas.width = Math.max(1, Math.round(width * scale));
+        thumbCanvas.height = Math.max(1, Math.round(height * scale));
+        const tCtx = thumbCanvas.getContext('2d');
+        let thumbDataUrl: string | null = null;
+        if (tCtx) {
+          tCtx.drawImage(img, 0, 0, thumbCanvas.width, thumbCanvas.height);
+          thumbDataUrl = thumbCanvas.toDataURL('image/jpeg', 0.65);
+        }
+
         canvas.toBlob(
-          (blob) => resolve(blob || file),
+          (blob) => resolve({ blob: blob || file, thumbDataUrl }),
           'image/jpeg',
           0.75
         );
       };
       img.onerror = () => {
         URL.revokeObjectURL(url);
-        resolve(file);
+        resolve({ blob: file, thumbDataUrl: null });
       };
       img.src = url;
     });
@@ -87,7 +103,7 @@ export default function Scanner() {
     setIsProcessing(true);
     setErrorUI(null);
 
-    const compressedBlob = await compressImage(file);
+    const { blob: compressedBlob, thumbDataUrl } = await compressImage(file);
     const formData = new FormData();
     formData.append('image', compressedBlob, 'meal.jpg');
 
@@ -97,6 +113,7 @@ export default function Scanner() {
         timeout: 120000,
       });
 
+      setLastScannedImage(thumbDataUrl);
       setLastScannedFoods(response.data.foods);
       setIsProcessing(false);
       navigate('/results');
@@ -106,6 +123,14 @@ export default function Scanner() {
       setIsProcessing(false);
     }
   };
+
+  if (!isOnboarded) {
+    return (
+      <div className="max-w-2xl mx-auto px-6 py-12 min-h-screen flex items-center justify-center font-sans">
+        <OnboardingPrompt />
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-2xl mx-auto px-6 py-8 min-h-screen flex flex-col font-sans">
