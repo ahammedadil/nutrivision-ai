@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useStore } from '../store/useStore';
 import axios from 'axios';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'https://nutrivision-ai-4cmr.onrender.com';
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'https://nutrivision-ai-us.onrender.com';
 
 export default function Scanner() {
   const navigate = useNavigate();
@@ -55,7 +55,8 @@ export default function Scanner() {
       setIsProcessing(false);
       navigate('/results');
     } catch (error: any) {
-      setErrorUI(error.message || "Failed to analyze image");
+      const backendError = error.response?.data?.error;
+      setErrorUI(backendError || error.message || "Failed to analyze image");
       setIsProcessing(false);
     }
   };
